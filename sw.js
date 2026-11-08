@@ -1,4 +1,4 @@
-const CACHE = 'speed-test-v6';
+const CACHE = 'speed-test-v7';
 
 const SHELL = [
   './',

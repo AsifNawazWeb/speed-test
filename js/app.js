@@ -115,6 +115,7 @@ const setPhase = (label, progress) => {
 const setRunning = (running) => {
   state = running ? 'running' : 'idle';
   els.startBtn.textContent = running ? 'Stop' : 'Start test';
+  els.startBtn.classList.toggle('btn-primary', !running);
   els.startBtn.classList.toggle('btn-danger', running);
   document.body.classList.toggle('is-running', running);
 };
