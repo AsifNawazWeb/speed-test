@@ -28,7 +28,6 @@ import {
   exportCsv,
 } from './share.js';
 import { serverLabel } from './colos.js';
-import { checkVpnLeak } from './leakcheck.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,14 +61,6 @@ const els = {
   infoType: $('infoType'),
   infoDownlink: $('infoDownlink'),
   infoRtt: $('infoRtt'),
-  leakCheckBtn: $('leakCheckBtn'),
-  leakResult: $('leakResult'),
-  leakStatus: $('leakStatus'),
-  leakPublicIp: $('leakPublicIp'),
-  leakWebrtcIps: $('leakWebrtcIps'),
-  leakMismatchIps: $('leakMismatchIps'),
-  leakLocal: $('leakLocal'),
-  leakMessage: $('leakMessage'),
   resultContext: $('resultContext'),
   resultDelta: $('resultDelta'),
   shareBtn: $('shareBtn'),
@@ -364,76 +355,6 @@ const updateConnectionInfo = () => {
   els.infoRtt.textContent = connection?.rtt != null ? `${connection.rtt} ms` : '--';
 };
 
-const leakStatusLabels = {
-  clean: 'No WebRTC leak detected',
-  leak: 'Possible WebRTC leak',
-  inconclusive: 'Leak check inconclusive',
-  error: 'Leak check failed',
-};
-
-const leakReasonMessages = {
-  'ip-match': 'WebRTC public IP matches your Cloudflare public IP.',
-  'ip-mismatch':
-    'WebRTC exposed a public IP that differs from your Cloudflare public IP. This can indicate a VPN or proxy leak.',
-  'webrtc-unsupported': 'WebRTC is not available in this browser, so a WebRTC leak could not be checked.',
-  'webrtc-failed': 'The WebRTC leak check could not complete. A VPN, extension, or browser setting may be blocking it.',
-  'webrtc-timeout': 'The WebRTC check timed out. STUN traffic may be blocked by your VPN or firewall.',
-  'no-public-candidates':
-    'No public WebRTC candidates were found. WebRTC may be disabled or STUN may be blocked.',
-  'public-ip-unavailable': 'Could not determine your public IP for comparison.',
-};
-
-const formatIpList = (ips) => (ips?.length ? ips.join(', ') : 'None detected');
-
-const renderLeakResult = (result) => {
-  const status = result.status || 'error';
-  const label = leakStatusLabels[status] || 'Leak check complete';
-  els.leakResult.hidden = false;
-  els.leakStatus.textContent = label;
-  els.leakStatus.className = `leak-status status-${status}`;
-  els.leakPublicIp.textContent = result.publicIp ?? '--';
-  els.leakWebrtcIps.textContent = formatIpList(result.publicIps);
-  els.leakMismatchIps.textContent = formatIpList(result.leakedIps);
-
-  const localParts = [];
-  if (result.mdnsHosts?.length) localParts.push(`${result.mdnsHosts.length} mDNS-protected`);
-  if (result.privateHosts?.length) localParts.push(`private IP exposed: ${result.privateHosts.join(', ')}`);
-  els.leakLocal.textContent = localParts.length ? localParts.join(' · ') : 'None detected';
-
-  let message = result.message || leakReasonMessages[result.reason] || 'Check complete.';
-  if (result.reason === 'public-ip-failed') {
-    message = `Could not determine your public IP (${result.message}). Check your connection and try again.`;
-  } else if (result.reason === 'webrtc-failed' && result.message) {
-    message = `WebRTC check could not complete: ${result.message}.`;
-  }
-  els.leakMessage.textContent = message;
-  announce(`VPN leak check: ${label}. ${message}`);
-};
-
-const runLeakCheck = async () => {
-  if (els.leakCheckBtn.disabled) return;
-  const button = els.leakCheckBtn;
-  const originalLabel = button.textContent;
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  button.textContent = 'Checking...';
-  els.leakResult.hidden = true;
-  announce('Checking for VPN leaks');
-  try {
-    renderLeakResult(await checkVpnLeak());
-  } catch (error) {
-    renderLeakResult({
-      status: 'error',
-      reason: 'unexpected',
-      message: error?.message || 'Unexpected error while checking for leaks',
-    });
-  } finally {
-    button.disabled = false;
-    button.removeAttribute('aria-busy');
-    button.textContent = originalLabel;
-  }
-};
-
 const onPingProgress = ({ done, total, ping, pingMin, jitter, loss }) => {
   setPhase(`Measuring latency... ${done}/${total}`, done / total);
   els.statPing.textContent = ping == null ? '--' : formatNumber(ping, 0);
@@ -518,7 +439,7 @@ async function runTest() {
     if (controller.signal.aborted) return;
     if (latency.ping == null) {
       throw new Error(
-        'Latency test failed. Could not reach the Cloudflare speed servers — check your connection, VPN, or ad-blocker and try again.',
+        'Latency test failed. Could not reach the Cloudflare speed servers — check your connection, firewall, or ad-blocker and try again.',
       );
     }
     Object.assign(result, {
@@ -622,8 +543,6 @@ els.retryBtn.addEventListener('click', () => {
   hideTestError();
   runTest();
 });
-
-els.leakCheckBtn.addEventListener('click', runLeakCheck);
 
 const durationButtons = [...document.querySelectorAll('[data-duration]')];
 const setDuration = (duration) => {

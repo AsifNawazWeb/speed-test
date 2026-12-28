@@ -125,27 +125,6 @@
         </dl>
       </section>
 
-      <section class="panel" aria-label="VPN leak check">
-        <div class="panel-head">
-          <h2 class="panel-title">VPN leak check</h2>
-          <button id="leakCheckBtn" class="btn btn-sm" type="button">Check for leaks</button>
-        </div>
-        <p class="panel-note">
-          Checks whether WebRTC exposes a public IP different from your Cloudflare public IP. Uses a public
-          STUN server; results are not saved. DNS leak testing requires a DNS-logging server and is not included.
-        </p>
-        <div id="leakResult" class="leak-result" hidden>
-          <p id="leakStatus" class="leak-status" role="status" aria-live="polite"></p>
-          <dl class="connection-grid leak-grid">
-            <div><dt>Public IP</dt><dd id="leakPublicIp">--</dd></div>
-            <div><dt>WebRTC public IPs</dt><dd id="leakWebrtcIps">--</dd></div>
-            <div><dt>Leaked IPs</dt><dd id="leakMismatchIps">--</dd></div>
-            <div><dt>Local candidates</dt><dd id="leakLocal">--</dd></div>
-          </dl>
-          <p id="leakMessage" class="leak-message"></p>
-        </div>
-      </section>
-
       <section class="panel" aria-label="Result actions">
         <h2 class="panel-title">Result</h2>
         <div class="result-meta">

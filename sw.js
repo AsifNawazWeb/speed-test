@@ -1,4 +1,4 @@
-const CACHE = 'speed-test-v10';
+const CACHE = 'speed-test-v11';
 
 const SHELL = [
   './',
@@ -10,7 +10,6 @@ const SHELL = [
   './js/engine.js',
   './js/gauge.js',
   './js/history.js',
-  './js/leakcheck.js',
   './js/share.js',
   './js/sparkline.js',
   './manifest.webmanifest',

@@ -51,11 +51,6 @@ export const CONFIG = {
       { grade: 'F', maxMs: Infinity },
     ],
   },
-  leakCheck: {
-    stunUrls: ['stun:stun.l.google.com:19302'],
-    timeoutMs: 4000,
-    publicIpTimeoutMs: 3000,
-  },
   storage: {
     historyKey: 'speedtest.history.v1',
     settingsKey: 'speedtest.settings.v1',
