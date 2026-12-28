@@ -4,9 +4,11 @@ export class Sparkline {
     this.ctx = canvas.getContext('2d');
     this.maxPoints = maxPoints;
     this.values = [];
+    this.colors = null;
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
+    this.refreshColors();
   }
 
   resize() {
@@ -16,6 +18,16 @@ export class Sparkline {
     this.canvas.width = Math.round(clientWidth * dpr);
     this.canvas.height = Math.round(clientHeight * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+
+  refreshColors() {
+    const styles = getComputedStyle(document.documentElement);
+    const read = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
+    this.colors = {
+      grid: read('--border', '#263149'),
+      accent: read('--accent', '#60a5fa'),
+    };
     this.draw();
   }
 
@@ -32,8 +44,7 @@ export class Sparkline {
   }
 
   color(name, fallback) {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value || fallback;
+    return this.colors?.[name] || fallback;
   }
 
   draw() {
@@ -42,7 +53,7 @@ export class Sparkline {
     ctx.clearRect(0, 0, w, h);
     if (!w || !h) return;
 
-    const grid = this.color('--border', '#263149');
+    const grid = this.color('grid', '#263149');
     ctx.strokeStyle = grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -56,7 +67,7 @@ export class Sparkline {
     const stepX = w / (this.values.length - 1);
 
     const gradient = ctx.createLinearGradient(0, 0, 0, h);
-    const accent = this.color('--accent', '#60a5fa');
+    const accent = this.color('accent', '#60a5fa');
     gradient.addColorStop(0, `${accent}55`);
     gradient.addColorStop(1, `${accent}00`);
 

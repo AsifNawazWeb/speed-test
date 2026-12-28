@@ -1,3 +1,5 @@
+import { formatServer, serverLabel } from './colos.js';
+
 const UNIT_LABEL = { mbps: 'Mbps', mbs: 'MB/s' };
 
 export const toUnit = (mbps, unit) => (mbps == null ? null : unit === 'mbs' ? mbps / 8 : mbps);
@@ -18,7 +20,7 @@ export function buildSummary(result, unit) {
   if (result.bufferbloat) {
     lines.push(`Bufferbloat grade: ${result.bufferbloat} (+${formatNumber(result.bufferbloatIncrease, 0)} ms under load)`);
   }
-  if (result.ip) lines.push(`IP: ${result.ip}`);
+  if (result.server) lines.push(`Server: ${serverLabel(result.server)}`);
   return lines.join('\n');
 }
 
@@ -66,7 +68,7 @@ const columns = [
   { key: 'loss', label: 'packet_loss_pct' },
   { key: 'bufferbloat', label: 'bufferbloat_grade' },
   { key: 'bufferbloatIncrease', label: 'bufferbloat_increase_ms' },
-  { key: 'ip', label: 'ip' },
+  { key: 'server', label: 'server', format: formatServer },
 ];
 
 export function exportJson(results) {
@@ -76,19 +78,23 @@ export function exportJson(results) {
   );
 }
 
-export function exportCsv(results) {
+export function buildCsv(results) {
   const header = columns.map((column) => column.label).join(',');
   const rows = results.map((result) =>
     columns
       .map((column) => {
         const value = result[column.key];
         if (value == null) return '';
-        const text = String(value);
+        const text = String(column.format ? column.format(value) : value);
         return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
       })
       .join(','),
   );
-  download(new Blob([[header, ...rows].join('\n')], { type: 'text/csv' }), `speed-test-history-${Date.now()}.csv`);
+  return [header, ...rows].join('\n');
+}
+
+export function exportCsv(results) {
+  download(new Blob([buildCsv(results)], { type: 'text/csv' }), `speed-test-history-${Date.now()}.csv`);
 }
 
 function drawCard(result, unit) {
@@ -156,7 +162,7 @@ function drawCard(result, unit) {
 
   ctx.fillStyle = '#5b6b83';
   ctx.font = '20px system-ui, sans-serif';
-  ctx.fillText(result.ip ? `IP ${result.ip}` : 'Browser based measurement', 60, 585);
+  ctx.fillText(result.server ? `Server ${serverLabel(result.server)}` : 'Browser based measurement', 60, 585);
 
   return canvas;
 }

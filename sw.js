@@ -1,10 +1,11 @@
-const CACHE = 'speed-test-v7';
+const CACHE = 'speed-test-v8';
 
 const SHELL = [
   './',
   './index.html',
   './css/styles.css',
   './js/app.js',
+  './js/colos.js',
   './js/config.js',
   './js/engine.js',
   './js/gauge.js',

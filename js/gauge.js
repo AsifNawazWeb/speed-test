@@ -12,10 +12,11 @@ export class Gauge {
     this.value = 0;
     this.max = 100;
     this.frame = null;
+    this.colors = null;
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
-    this.loop();
+    this.refreshColors();
   }
 
   resize() {
@@ -28,13 +29,36 @@ export class Gauge {
     this.draw();
   }
 
+  refreshColors() {
+    const styles = getComputedStyle(document.documentElement);
+    const read = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
+    this.colors = {
+      track: read('--surface-2', '#1a2338'),
+      border: read('--border', '#263149'),
+      text: read('--muted', '#93a1bd'),
+      accent: read('--accent', '#60a5fa'),
+      accent2: read('--accent-2', '#22d3ee'),
+      needle: read('--text', '#eef2ff'),
+    };
+    this.draw();
+  }
+
   setValue(mbps) {
     if (!Number.isFinite(mbps)) return;
     this.target = Math.max(0, mbps);
-    this.max = Math.max(this.max, niceMax(this.target));
+    const nextMax = Math.max(this.max, niceMax(this.target));
+    if (nextMax !== this.max) {
+      this.max = nextMax;
+      this.draw();
+    }
+    this.start();
   }
 
   reset() {
+    if (this.frame != null) {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
     this.target = 0;
     this.value = 0;
     this.max = 100;
@@ -42,17 +66,29 @@ export class Gauge {
   }
 
   color(name, fallback) {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value || fallback;
+    return this.colors?.[name] || fallback;
   }
 
-  loop() {
-    const diff = this.target - this.value;
-    if (Math.abs(diff) > 0.05) {
+  start() {
+    if (this.frame != null) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      this.value = this.target;
+      this.draw();
+      return;
+    }
+    const step = () => {
+      const diff = this.target - this.value;
+      if (Math.abs(diff) <= 0.05) {
+        this.value = this.target;
+        this.frame = null;
+        this.draw();
+        return;
+      }
       this.value += diff * 0.12;
       this.draw();
-    }
-    this.frame = requestAnimationFrame(() => this.loop());
+      this.frame = requestAnimationFrame(step);
+    };
+    this.frame = requestAnimationFrame(step);
   }
 
   fraction(value) {
@@ -67,11 +103,11 @@ export class Gauge {
     const cx = w / 2;
     const cy = h / 2;
     const radius = Math.min(w, h) / 2 - 14;
-    const track = this.color('--surface-2', '#1a2338');
-    const border = this.color('--border', '#263149');
-    const text = this.color('--muted', '#93a1bd');
-    const accent = this.color('--accent', '#60a5fa');
-    const accent2 = this.color('--accent-2', '#22d3ee');
+    const track = this.color('track', '#1a2338');
+    const border = this.color('border', '#263149');
+    const text = this.color('text', '#93a1bd');
+    const accent = this.color('accent', '#60a5fa');
+    const accent2 = this.color('accent2', '#22d3ee');
 
     ctx.clearRect(0, 0, w, h);
 
@@ -112,7 +148,7 @@ export class Gauge {
     }
 
     const needleAngle = START_ANGLE + SWEEP * this.fraction(this.value);
-    ctx.strokeStyle = this.color('--text', '#eef2ff');
+    ctx.strokeStyle = this.color('needle', '#eef2ff');
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(cx - Math.cos(needleAngle) * 8, cy - Math.sin(needleAngle) * 8);

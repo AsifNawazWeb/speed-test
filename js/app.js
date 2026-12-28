@@ -24,6 +24,7 @@ import {
   exportJson,
   exportCsv,
 } from './share.js';
+import { serverLabel } from './colos.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,6 +32,7 @@ const els = {
   offlineBanner: $('offlineBanner'),
   installBtn: $('installBtn'),
   themeToggle: $('themeToggle'),
+  statusLive: $('statusLive'),
   gauge: $('gauge'),
   speedValue: $('speedValue'),
   speedUnit: $('speedUnit'),
@@ -46,7 +48,7 @@ const els = {
   statUpload: $('statUpload'),
   statBufferbloat: $('statBufferbloat'),
   statBufferbloatDetail: $('statBufferbloatDetail'),
-  infoIp: $('infoIp'),
+  infoServer: $('infoServer'),
   infoType: $('infoType'),
   infoDownlink: $('infoDownlink'),
   infoRtt: $('infoRtt'),
@@ -112,6 +114,19 @@ const setPhase = (label, progress) => {
   if (progress != null) els.progressBar.style.width = `${Math.min(100, progress * 100)}%`;
 };
 
+const announce = (message) => {
+  els.statusLive.textContent = '';
+  // Yield a tick so repeated announcements are still picked up by screen readers.
+  setTimeout(() => {
+    els.statusLive.textContent = message;
+  }, 10);
+};
+
+const updateThemeToggle = () => {
+  els.themeToggle.setAttribute('aria-label', 'Dark theme');
+  els.themeToggle.setAttribute('aria-pressed', String(settings.theme === 'dark'));
+};
+
 const setRunning = (running) => {
   state = running ? 'running' : 'idle';
   els.startBtn.textContent = running ? 'Stop' : 'Start test';
@@ -153,10 +168,31 @@ const renderResult = (result) => {
 };
 
 const updateDelta = (result, previous) => {
-  if (!previous?.download || !result.download) return;
-  const change = ((result.download - previous.download) / previous.download) * 100;
-  els.resultDelta.textContent = `${change >= 0 ? '+' : ''}${formatNumber(change, 1)}% download vs previous run`;
-  els.resultDelta.className = `delta ${change >= 0 ? 'positive' : 'negative'}`;
+  if (!previous) return;
+  const parts = [];
+  let downloadChange = null;
+  let uploadChange = null;
+  if (previous.download && result.download != null) {
+    downloadChange = ((result.download - previous.download) / previous.download) * 100;
+    parts.push(`${downloadChange >= 0 ? '+' : ''}${formatNumber(downloadChange, 1)}% download`);
+  }
+  if (previous.upload && result.upload != null) {
+    uploadChange = ((result.upload - previous.upload) / previous.upload) * 100;
+    parts.push(`${uploadChange >= 0 ? '+' : ''}${formatNumber(uploadChange, 1)}% upload`);
+  }
+  if (previous.ping != null && result.ping != null) {
+    const pingChange = result.ping - previous.ping;
+    parts.push(`${pingChange >= 0 ? '+' : ''}${formatNumber(pingChange, 0)} ms ping`);
+  }
+  if (!parts.length) return;
+  const primary = downloadChange ?? uploadChange;
+  let tone = '';
+  if (primary != null) tone = primary >= 0 ? 'positive' : 'negative';
+  if (downloadChange != null && uploadChange != null && Math.sign(downloadChange) !== Math.sign(uploadChange)) {
+    tone = '';
+  }
+  els.resultDelta.textContent = `${parts.join(' · ')} vs previous run`;
+  els.resultDelta.className = `delta ${tone}`.trim();
 };
 
 const refreshHistoryUI = () => {
@@ -216,6 +252,9 @@ const finishResult = (result) => {
   renderResult(result);
   gauge.setValue(result.download ?? 0);
   setPhase('Test complete', 1);
+  announce(
+    `Test complete. Download ${formatSpeed(result.download, settings.unit)}, upload ${formatSpeed(result.upload, settings.unit)}, ping ${formatNumber(result.ping, 0)} milliseconds.`,
+  );
   els.shareBtn.disabled = false;
   els.copyBtn.disabled = false;
   refreshHistoryUI();
@@ -244,6 +283,7 @@ async function runTest() {
     if (!navigator.onLine) throw new Error('No internet connection');
 
     setPhase('Measuring latency...', 0);
+    announce('Measuring latency');
     document.body.dataset.phase = 'ping';
     const latency = await measureLatency({ signal: controller.signal, onProgress: onPingProgress });
     if (controller.signal.aborted) return;
@@ -252,9 +292,9 @@ async function runTest() {
       pingMin: latency.pingMin,
       jitter: latency.jitter,
       loss: latency.loss,
-      ip: latency.ip,
+      server: latency.server,
     });
-    if (latency.ip) els.infoIp.textContent = latency.ip;
+    if (latency.server) els.infoServer.textContent = serverLabel(latency.server);
 
     monitor.start();
 
@@ -262,6 +302,7 @@ async function runTest() {
     sparkline.clear();
     document.body.dataset.phase = 'download';
     setPhase('Testing download...', 0);
+    announce('Testing download');
     const download = await measureDownload({
       durationMs,
       signal: controller.signal,
@@ -278,6 +319,7 @@ async function runTest() {
     sparkline.clear();
     document.body.dataset.phase = 'upload';
     setPhase('Testing upload...', 0);
+    announce('Testing upload');
     const upload = await measureUpload({
       durationMs,
       signal: controller.signal,
@@ -297,8 +339,10 @@ async function runTest() {
   } catch (error) {
     if (controller.signal.aborted) {
       setPhase('Test cancelled', 0);
+      announce('Test cancelled');
     } else {
       setPhase(`Test failed: ${error.message}`, 0);
+      announce(`Test failed: ${error.message}`);
       console.error(error);
     }
   } finally {
@@ -348,7 +392,9 @@ els.themeToggle.addEventListener('click', () => {
   settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = settings.theme;
   saveSettings();
-  sparkline.draw();
+  updateThemeToggle();
+  gauge.refreshColors();
+  sparkline.refreshColors();
   refreshHistoryUI();
 });
 
@@ -424,8 +470,14 @@ const init = () => {
     $('durationFull').classList.add('is-active');
     $('durationQuick').classList.remove('is-active');
   }
+  updateThemeToggle();
   els.offlineBanner.hidden = navigator.onLine;
   updateConnectionInfo();
+  const latestWithServer = loadHistory()
+    .slice()
+    .reverse()
+    .find((entry) => entry.server);
+  if (latestWithServer) els.infoServer.textContent = serverLabel(latestWithServer.server);
   refreshHistoryUI();
   displaySpeed(0);
 };

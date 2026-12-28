@@ -72,7 +72,7 @@ async function probeLatency(signal, timeoutMs = CONFIG.ping.timeoutMs) {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const serverTiming = parseServerTiming(response.headers.get('server-timing'));
-    const ip = response.headers.get('cf-meta-ip');
+    const server = response.headers.get('cf-meta-colo');
     await response.arrayBuffer();
     const timing = resourceTimingRtt(url);
     const wallRtt = now() - started;
@@ -82,7 +82,7 @@ async function probeLatency(signal, timeoutMs = CONFIG.ping.timeoutMs) {
       minRtt: serverTiming?.minRtt ?? rtt,
       rttVar: serverTiming?.rttVar ?? null,
       newConnection: timing?.newConnection ?? false,
-      ip,
+      server: server || null,
     };
   } finally {
     cleanup();
@@ -105,7 +105,7 @@ export async function measureLatency({ signal, onProgress } = {}) {
   const minSamples = [];
   const jitterSamples = [];
   let failures = 0;
-  let ip = null;
+  let server = null;
 
   const snapshot = () => {
     const usable = samples.length ? samples : allSamples;
@@ -125,7 +125,7 @@ export async function measureLatency({ signal, onProgress } = {}) {
       minSamples.push(probe.minRtt);
       if (!probe.newConnection) samples.push(probe.rtt);
       if (probe.rttVar != null) jitterSamples.push(probe.rttVar);
-      if (probe.ip) ip = probe.ip;
+      if (probe.server) server = probe.server;
     } catch {
       if (signal?.aborted) break;
       failures += 1;
@@ -149,44 +149,39 @@ export async function measureLatency({ signal, onProgress } = {}) {
     jitter: stats.jitter,
     loss: (failures / CONFIG.ping.count) * 100,
     samples: samples.length ? samples : allSamples,
-    ip,
+    server,
   };
 }
 
-const computeSpeedMbps = (samples, rampMs) => {
+export const computeSpeedMbps = (samples, { rampMs = 0, windowMs = 0 } = {}) => {
   if (samples.length < 2) return 0;
   const usable = samples.filter((sample) => sample.t >= rampMs);
-  const window = usable.length >= 2 ? usable : samples;
+  const base = usable.length >= 2 ? usable : samples;
+  const last = base[base.length - 1];
+  const windowed = windowMs > 0 ? base.filter((sample) => sample.t >= last.t - windowMs) : base;
+  const window = windowed.length >= 2 ? windowed : base;
   const first = window[0];
-  const last = window[window.length - 1];
-  const seconds = (last.t - first.t) / 1000;
+  const end = window[window.length - 1];
+  const seconds = (end.t - first.t) / 1000;
   if (seconds <= 0) return 0;
-  return ((last.bytes - first.bytes) * 8) / seconds / 1e6;
+  return ((end.bytes - first.bytes) * 8) / seconds / 1e6;
 };
 
-export async function measureDownload({ durationMs, streams, signal, onSample, onProgress } = {}) {
-  const streamCount = streams ?? CONFIG.download.streams;
-  const totals = new Float64Array(streamCount);
+export async function measureDownload({ durationMs, streams, maxStreams, signal, onSample, onProgress } = {}) {
+  const initialStreams = streams ?? CONFIG.download.streams;
+  const streamLimit = Math.max(initialStreams, maxStreams ?? CONFIG.download.maxStreams ?? initialStreams);
+  const totals = [];
   const samples = [];
   const started = now();
   let stopped = false;
+  let lastScaleAt = 0;
+  const active = new Set();
 
   const totalBytes = () => sum(totals);
-
-  const emit = () => {
-    const sample = { t: now() - started, bytes: totalBytes() };
-    samples.push(sample);
-    onSample?.(sample);
-    onProgress?.({
-      elapsedMs: sample.t,
-      durationMs,
-      speedMbps: computeSpeedMbps(samples, CONFIG.download.rampMs),
-    });
-  };
-
-  const sampler = setInterval(emit, CONFIG.download.sampleMs);
+  const speedOptions = { rampMs: CONFIG.download.rampMs, windowMs: CONFIG.download.windowMs };
 
   const worker = async (index) => {
+    let consecutiveFailures = 0;
     while (!stopped && !signal?.aborted && now() - started < durationMs) {
       const controller = new AbortController();
       const onAbort = () => controller.abort();
@@ -199,6 +194,7 @@ export async function measureDownload({ durationMs, streams, signal, onSample, o
           signal: controller.signal,
         });
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+        consecutiveFailures = 0;
         const reader = response.body.getReader();
         for (;;) {
           const { done, value } = await reader.read();
@@ -211,6 +207,9 @@ export async function measureDownload({ durationMs, streams, signal, onSample, o
         }
       } catch {
         if (signal?.aborted || stopped) break;
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= CONFIG.download.maxConsecutiveFailures) break;
+        await sleep(CONFIG.download.errorBackoffMs);
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
@@ -218,13 +217,45 @@ export async function measureDownload({ durationMs, streams, signal, onSample, o
     }
   };
 
-  await Promise.all(Array.from({ length: streamCount }, (_, index) => worker(index)));
+  const spawn = () => {
+    const index = totals.length;
+    totals.push(0);
+    const task = worker(index).finally(() => active.delete(task));
+    active.add(task);
+  };
+
+  const maybeScale = (speedMbps, elapsedMs) => {
+    const streamCount = totals.length;
+    if (stopped || streamCount >= streamLimit) return;
+    if (elapsedMs < CONFIG.download.rampMs + CONFIG.download.scaleAfterMs) return;
+    if (elapsedMs - lastScaleAt < CONFIG.download.scaleIntervalMs) return;
+    if (elapsedMs > durationMs - CONFIG.download.scaleMinRemainingMs) return;
+    if (speedMbps < streamCount * CONFIG.download.streamThresholdMbps) return;
+    spawn();
+    lastScaleAt = elapsedMs;
+  };
+
+  const emit = () => {
+    const sample = { t: now() - started, bytes: totalBytes() };
+    samples.push(sample);
+    const speedMbps = computeSpeedMbps(samples, speedOptions);
+    onSample?.(sample);
+    onProgress?.({ elapsedMs: sample.t, durationMs, speedMbps });
+    maybeScale(speedMbps, sample.t);
+  };
+
+  for (let index = 0; index < initialStreams; index += 1) spawn();
+  const sampler = setInterval(emit, CONFIG.download.sampleMs);
+
+  while (active.size) {
+    await Promise.all([...active]);
+  }
   stopped = true;
   clearInterval(sampler);
   emit();
 
   return {
-    mbps: computeSpeedMbps(samples, CONFIG.download.rampMs),
+    mbps: computeSpeedMbps(samples, speedOptions),
     samples,
     bytes: totalBytes(),
   };
@@ -253,6 +284,7 @@ function sendChunk({ blob, signal, onBytes }) {
     const cleanup = () => {
       signal?.removeEventListener('abort', onAbort);
       xhr.upload.onprogress = null;
+      xhr.upload.onload = null;
       xhr.onload = null;
       xhr.onerror = null;
       xhr.onabort = null;
@@ -275,6 +307,15 @@ function sendChunk({ blob, signal, onBytes }) {
       const delta = event.loaded - counted;
       counted = event.loaded;
       if (delta > 0) onBytes(delta);
+    };
+
+    // Attribute any un-reported tail bytes when the body finishes uploading,
+    // not when the server responds (which includes server processing time).
+    xhr.upload.onload = () => {
+      if (counted < blob.size) {
+        onBytes(blob.size - counted);
+        counted = blob.size;
+      }
     };
 
     xhr.onload = () => {
@@ -301,52 +342,88 @@ function sendChunk({ blob, signal, onBytes }) {
   });
 }
 
-export async function measureUpload({ durationMs, streams, signal, onSample, onProgress } = {}) {
-  const streamCount = streams ?? CONFIG.upload.streams;
-  const totals = new Float64Array(streamCount);
+export async function measureUpload({ durationMs, streams, maxStreams, signal, onSample, onProgress } = {}) {
+  const initialStreams = streams ?? CONFIG.upload.streams;
+  const streamLimit = Math.max(initialStreams, maxStreams ?? CONFIG.upload.maxStreams ?? initialStreams);
+  const totals = [];
   const samples = [];
   const started = now();
   const blob = getUploadPayload();
   let stopped = false;
+  let lastScaleAt = 0;
+  const active = new Set();
 
   const totalBytes = () => sum(totals);
-
-  const emit = () => {
-    const sample = { t: now() - started, bytes: totalBytes() };
-    samples.push(sample);
-    onSample?.(sample);
-    onProgress?.({
-      elapsedMs: sample.t,
-      durationMs,
-      speedMbps: computeSpeedMbps(samples, CONFIG.upload.rampMs),
-    });
-  };
-
-  const sampler = setInterval(emit, CONFIG.upload.sampleMs);
+  const speedOptions = { rampMs: CONFIG.upload.rampMs, windowMs: CONFIG.upload.windowMs };
 
   const worker = async (index) => {
+    let consecutiveFailures = 0;
     while (!stopped && !signal?.aborted && now() - started < durationMs) {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort(signal?.reason);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const remaining = durationMs - (now() - started);
+      const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), remaining + 500);
       try {
         await sendChunk({
           blob,
-          signal,
+          signal: controller.signal,
           onBytes: (bytes) => {
             totals[index] += bytes;
           },
         });
+        consecutiveFailures = 0;
       } catch (error) {
-        if (isAbort(error) || signal?.aborted) break;
+        if (signal?.aborted || isAbort(error)) break;
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= CONFIG.upload.maxConsecutiveFailures) break;
+        await sleep(CONFIG.upload.errorBackoffMs);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
       }
     }
   };
 
-  await Promise.all(Array.from({ length: streamCount }, (_, index) => worker(index)));
+  const spawn = () => {
+    const index = totals.length;
+    totals.push(0);
+    const task = worker(index).finally(() => active.delete(task));
+    active.add(task);
+  };
+
+  const maybeScale = (speedMbps, elapsedMs) => {
+    const streamCount = totals.length;
+    if (stopped || streamCount >= streamLimit) return;
+    if (elapsedMs < CONFIG.upload.rampMs + CONFIG.upload.scaleAfterMs) return;
+    if (elapsedMs - lastScaleAt < CONFIG.upload.scaleIntervalMs) return;
+    if (elapsedMs > durationMs - CONFIG.upload.scaleMinRemainingMs) return;
+    if (speedMbps < streamCount * CONFIG.upload.streamThresholdMbps) return;
+    spawn();
+    lastScaleAt = elapsedMs;
+  };
+
+  const emit = () => {
+    const sample = { t: now() - started, bytes: totalBytes() };
+    samples.push(sample);
+    const speedMbps = computeSpeedMbps(samples, speedOptions);
+    onSample?.(sample);
+    onProgress?.({ elapsedMs: sample.t, durationMs, speedMbps });
+    maybeScale(speedMbps, sample.t);
+  };
+
+  for (let index = 0; index < initialStreams; index += 1) spawn();
+  const sampler = setInterval(emit, CONFIG.upload.sampleMs);
+
+  while (active.size) {
+    await Promise.all([...active]);
+  }
   stopped = true;
   clearInterval(sampler);
   emit();
 
   return {
-    mbps: computeSpeedMbps(samples, CONFIG.upload.rampMs),
+    mbps: computeSpeedMbps(samples, speedOptions),
     samples,
     bytes: totalBytes(),
   };

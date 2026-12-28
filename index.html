@@ -35,18 +35,19 @@
       </div>
       <div class="topbar-actions">
         <button id="installBtn" class="btn btn-ghost" type="button" hidden>Install app</button>
-        <button id="themeToggle" class="btn btn-ghost" type="button" aria-label="Toggle color theme">Theme</button>
+        <button id="themeToggle" class="btn btn-ghost" type="button" aria-label="Dark theme" aria-pressed="false">Theme</button>
       </div>
     </header>
 
     <main>
       <section class="test-panel" aria-labelledby="testHeading">
         <h1 id="testHeading" class="visually-hidden">Internet speed test</h1>
+        <p id="statusLive" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
 
         <div class="gauge-wrap">
           <canvas id="gauge" class="gauge" role="img" aria-label="Current speed gauge"></canvas>
           <div class="gauge-readout">
-            <div class="speed-value" aria-live="polite">
+            <div class="speed-value">
               <span id="speedValue">0</span><span id="speedUnit" class="speed-unit">Mbps</span>
             </div>
             <div id="phaseLabel" class="phase-label">Ready when you are</div>
@@ -60,10 +61,10 @@
           <button id="startBtn" class="btn btn-primary btn-lg" type="button">Start test</button>
           <div class="seg-group">
             <div class="segmented" role="group" aria-label="Test duration">
-              <button id="durationQuick" class="seg-btn is-active" type="button" data-duration="quick"><span class="seg-long">Quick </span>10s</button>
-              <button id="durationFull" class="seg-btn" type="button" data-duration="full"><span class="seg-long">Full </span>30s</button>
+              <button id="durationQuick" class="seg-btn is-active" type="button" data-duration="quick"><span class="seg-long">Quick </span>10s<span class="seg-long"> per phase</span></button>
+              <button id="durationFull" class="seg-btn" type="button" data-duration="full"><span class="seg-long">Full </span>30s<span class="seg-long"> per phase</span></button>
             </div>
-            <span class="seg-caption">Test duration</span>
+            <span class="seg-caption">per phase</span>
           </div>
           <div class="segmented" role="group" aria-label="Speed unit">
             <button id="unitMbps" class="seg-btn is-active" type="button" data-unit="mbps">Mbps</button>
@@ -105,7 +106,7 @@
       <section class="panel" aria-label="Connection details">
         <h2 class="panel-title">Connection</h2>
         <dl class="connection-grid">
-          <div><dt>Public IP</dt><dd id="infoIp">--</dd></div>
+          <div><dt>Server</dt><dd id="infoServer">--</dd></div>
           <div><dt>Network type</dt><dd id="infoType">--</dd></div>
           <div><dt>Reported downlink</dt><dd id="infoDownlink">--</dd></div>
           <div><dt>Reported RTT</dt><dd id="infoRtt">--</dd></div>
@@ -136,6 +137,7 @@
             <thead>
               <tr>
                 <th scope="col">When</th>
+                <th scope="col">Server</th>
                 <th scope="col">Ping</th>
                 <th scope="col">Download</th>
                 <th scope="col">Upload</th>
