@@ -9,16 +9,41 @@ export const formatNumber = (value, digits = 1) =>
 
 export const formatSpeed = (mbps, unit) => `${formatNumber(toUnit(mbps, unit))} ${UNIT_LABEL[unit]}`;
 
+export const bufferbloatLabel = (result) => {
+  if (result.bufferbloatDown || result.bufferbloatUp) {
+    return `${result.bufferbloatDown ?? '--'} / ${result.bufferbloatUp ?? '--'}`;
+  }
+  return result.bufferbloat ?? '--';
+};
+
 export function buildSummary(result, unit) {
   const lines = [`Speed Test result (${new Date(result.ts).toLocaleString()})`];
+  if (result.duration) lines.push(`Test duration: ${result.duration} per phase`);
   lines.push(`Download: ${formatSpeed(result.download, unit)}`);
   lines.push(`Upload: ${formatSpeed(result.upload, unit)}`);
   const pingMin = result.pingMin == null ? '' : ` (min ${formatNumber(result.pingMin, 0)} ms)`;
   lines.push(`Ping: ${formatNumber(result.ping, 0)} ms${pingMin}`);
   lines.push(`Jitter: ${formatNumber(result.jitter, 0)} ms`);
   if (result.loss != null) lines.push(`Packet loss: ${formatNumber(result.loss, 1)}%`);
-  if (result.bufferbloat) {
-    lines.push(`Bufferbloat grade: ${result.bufferbloat} (+${formatNumber(result.bufferbloatIncrease, 0)} ms under load)`);
+  if (result.bufferbloatDown || result.bufferbloatUp) {
+    const parts = [];
+    if (result.bufferbloatDown) {
+      parts.push(`down ${result.bufferbloatDown} (+${formatNumber(result.bufferbloatDownIncrease, 0)} ms)`);
+    }
+    if (result.bufferbloatUp) {
+      parts.push(`up ${result.bufferbloatUp} (+${formatNumber(result.bufferbloatUpIncrease, 0)} ms)`);
+    }
+    lines.push(`Bufferbloat: ${parts.join(', ')}`);
+  } else if (result.bufferbloat) {
+    lines.push(`Bufferbloat: ${result.bufferbloat} (+${formatNumber(result.bufferbloatIncrease, 0)} ms under load)`);
+  }
+  if (result.connection?.effectiveType) {
+    const conn = result.connection;
+    const details = [];
+    if (conn.downlink != null) details.push(`${conn.downlink} Mbps reported downlink`);
+    if (conn.rtt != null) details.push(`${conn.rtt} ms reported RTT`);
+    const suffix = details.length ? ` (${details.join(', ')})` : '';
+    lines.push(`Network type: ${conn.effectiveType.toUpperCase()}${suffix}`);
   }
   if (result.server) lines.push(`Server: ${serverLabel(result.server)}`);
   return lines.join('\n');
@@ -69,6 +94,14 @@ const columns = [
   { key: 'bufferbloat', label: 'bufferbloat_grade' },
   { key: 'bufferbloatIncrease', label: 'bufferbloat_increase_ms' },
   { key: 'server', label: 'server', format: formatServer },
+  { key: 'duration', label: 'duration' },
+  { get: (result) => result.connection?.effectiveType, label: 'network_type' },
+  { get: (result) => result.connection?.downlink, label: 'reported_downlink_mbps' },
+  { get: (result) => result.connection?.rtt, label: 'reported_rtt_ms' },
+  { key: 'bufferbloatDown', label: 'bufferbloat_down_grade' },
+  { key: 'bufferbloatDownIncrease', label: 'bufferbloat_down_increase_ms' },
+  { key: 'bufferbloatUp', label: 'bufferbloat_up_grade' },
+  { key: 'bufferbloatUpIncrease', label: 'bufferbloat_up_increase_ms' },
 ];
 
 export function exportJson(results) {
@@ -83,8 +116,8 @@ export function buildCsv(results) {
   const rows = results.map((result) =>
     columns
       .map((column) => {
-        const value = result[column.key];
-        if (value == null) return '';
+        const value = column.get ? column.get(result) : result[column.key];
+        if (value == null || value === '') return '';
         const text = String(column.format ? column.format(value) : value);
         return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
       })
@@ -147,7 +180,7 @@ function drawCard(result, unit) {
     ['PING', result.ping == null ? '--' : `${formatNumber(result.ping, 0)} ms`],
     ['JITTER', result.jitter == null ? '--' : `${formatNumber(result.jitter, 0)} ms`],
     ['LOSS', result.loss == null ? '--' : `${formatNumber(result.loss, 1)} %`],
-    ['BUFFERBLOAT', result.bufferbloat ?? '--'],
+    ['BUFFERBLOAT ↓/↑', bufferbloatLabel(result)],
   ];
 
   stats.forEach(([label, value], index) => {
@@ -162,7 +195,10 @@ function drawCard(result, unit) {
 
   ctx.fillStyle = '#5b6b83';
   ctx.font = '20px system-ui, sans-serif';
-  ctx.fillText(result.server ? `Server ${serverLabel(result.server)}` : 'Browser based measurement', 60, 585);
+  const footer = [];
+  if (result.server) footer.push(`Server ${serverLabel(result.server)}`);
+  if (result.duration) footer.push(`${result.duration} per phase`);
+  ctx.fillText(footer.length ? footer.join(' · ') : 'Browser based measurement', 60, 585);
 
   return canvas;
 }

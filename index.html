@@ -15,8 +15,9 @@
       (() => {
         try {
           const saved = JSON.parse(localStorage.getItem('speedtest.settings.v1') || '{}');
-          document.documentElement.dataset.theme =
-            saved.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          const mode = saved.theme || 'system';
+          const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.dataset.theme = mode === 'system' ? (dark ? 'dark' : 'light') : mode;
         } catch {
           document.documentElement.dataset.theme = 'dark';
         }
@@ -27,6 +28,10 @@
     <div id="offlineBanner" class="banner" role="alert" hidden>
       You are offline. The speed test needs an internet connection.
     </div>
+    <div id="iosInstallHint" class="banner banner-info" hidden>
+      <span>To install on iPhone or iPad: tap Share, then “Add to Home Screen”.</span>
+      <button id="iosHintDismiss" class="btn btn-sm" type="button">Dismiss</button>
+    </div>
 
     <header class="topbar">
       <div class="brand">
@@ -35,7 +40,7 @@
       </div>
       <div class="topbar-actions">
         <button id="installBtn" class="btn btn-ghost" type="button" hidden>Install app</button>
-        <button id="themeToggle" class="btn btn-ghost" type="button" aria-label="Dark theme" aria-pressed="false">Theme</button>
+        <button id="themeToggle" class="btn btn-ghost" type="button" aria-label="Color theme: System">Theme: System</button>
       </div>
     </header>
 
@@ -60,9 +65,10 @@
         <div class="test-actions">
           <button id="startBtn" class="btn btn-primary btn-lg" type="button">Start test</button>
           <div class="seg-group">
-            <div class="segmented" role="group" aria-label="Test duration">
-              <button id="durationQuick" class="seg-btn is-active" type="button" data-duration="quick"><span class="seg-long">Quick </span>10s<span class="seg-long"> per phase</span></button>
-              <button id="durationFull" class="seg-btn" type="button" data-duration="full"><span class="seg-long">Full </span>30s<span class="seg-long"> per phase</span></button>
+            <div class="segmented" role="group" aria-label="Test duration per phase">
+              <button id="duration5" class="seg-btn" type="button" data-duration="5s">5s</button>
+              <button id="duration10" class="seg-btn is-active" type="button" data-duration="10s">10s</button>
+              <button id="duration30" class="seg-btn" type="button" data-duration="30s">30s</button>
             </div>
             <span class="seg-caption">per phase</span>
           </div>
@@ -70,6 +76,11 @@
             <button id="unitMbps" class="seg-btn is-active" type="button" data-unit="mbps">Mbps</button>
             <button id="unitMBs" class="seg-btn" type="button" data-unit="mbs">MB/s</button>
           </div>
+        </div>
+
+        <div id="testError" class="test-error" role="alert" hidden>
+          <span id="testErrorText"></span>
+          <button id="retryBtn" class="btn btn-sm" type="button">Try again</button>
         </div>
 
         <canvas id="sparkline" class="sparkline" aria-label="Live speed graph" role="img"></canvas>
@@ -99,7 +110,8 @@
         </article>
         <article class="stat-card">
           <h2>Bufferbloat</h2>
-          <p class="stat-value"><span id="statBufferbloat">--</span><small id="statBufferbloatDetail"></small></p>
+          <p class="stat-value"><span id="statBufferbloat">--</span><small id="statBufferbloatUnit"></small></p>
+          <p id="statBufferbloatDetail" class="stat-detail"></p>
         </article>
       </section>
 
@@ -113,9 +125,31 @@
         </dl>
       </section>
 
+      <section class="panel" aria-label="VPN leak check">
+        <div class="panel-head">
+          <h2 class="panel-title">VPN leak check</h2>
+          <button id="leakCheckBtn" class="btn btn-sm" type="button">Check for leaks</button>
+        </div>
+        <p class="panel-note">
+          Checks whether WebRTC exposes a public IP different from your Cloudflare public IP. Uses a public
+          STUN server; results are not saved. DNS leak testing requires a DNS-logging server and is not included.
+        </p>
+        <div id="leakResult" class="leak-result" hidden>
+          <p id="leakStatus" class="leak-status" role="status" aria-live="polite"></p>
+          <dl class="connection-grid leak-grid">
+            <div><dt>Public IP</dt><dd id="leakPublicIp">--</dd></div>
+            <div><dt>WebRTC public IPs</dt><dd id="leakWebrtcIps">--</dd></div>
+            <div><dt>Leaked IPs</dt><dd id="leakMismatchIps">--</dd></div>
+            <div><dt>Local candidates</dt><dd id="leakLocal">--</dd></div>
+          </dl>
+          <p id="leakMessage" class="leak-message"></p>
+        </div>
+      </section>
+
       <section class="panel" aria-label="Result actions">
         <h2 class="panel-title">Result</h2>
         <div class="result-meta">
+          <span id="resultContext" class="result-context"></span>
           <span id="resultDelta" class="delta"></span>
         </div>
         <div class="actions-row">
@@ -131,6 +165,17 @@
           <h2 class="panel-title">History</h2>
           <button id="clearHistoryBtn" class="btn btn-ghost btn-sm" type="button">Clear</button>
         </div>
+        <div class="history-controls">
+          <div id="trendMetric" class="segmented" role="group" aria-label="Trend chart metric">
+            <button class="seg-btn is-active" type="button" data-metric="both">Both</button>
+            <button class="seg-btn" type="button" data-metric="download">Download</button>
+            <button class="seg-btn" type="button" data-metric="upload">Upload</button>
+            <button class="seg-btn" type="button" data-metric="ping">Ping</button>
+          </div>
+          <button id="importJsonBtn" class="btn btn-ghost btn-sm" type="button">Import JSON</button>
+          <input id="importInput" type="file" accept="application/json,.json" hidden />
+        </div>
+        <p id="historySummary" class="history-summary"></p>
         <canvas id="trendChart" class="trend-chart" aria-label="History trend chart" role="img"></canvas>
         <div class="table-wrap">
           <table class="history-table">
@@ -141,7 +186,8 @@
                 <th scope="col">Ping</th>
                 <th scope="col">Download</th>
                 <th scope="col">Upload</th>
-                <th scope="col">Grade</th>
+                <th scope="col">Bufferbloat (↓/↑)</th>
+                <th scope="col"><span class="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody id="historyBody"></tbody>
@@ -156,6 +202,8 @@
         themselves are sent.
       </p>
     </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
     <script type="module" src="js/app.js"></script>
   </body>

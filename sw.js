@@ -1,4 +1,4 @@
-const CACHE = 'speed-test-v8';
+const CACHE = 'speed-test-v10';
 
 const SHELL = [
   './',
@@ -10,6 +10,7 @@ const SHELL = [
   './js/engine.js',
   './js/gauge.js',
   './js/history.js',
+  './js/leakcheck.js',
   './js/share.js',
   './js/sparkline.js',
   './manifest.webmanifest',
@@ -48,18 +49,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-first keeps code and styles fresh while online; the cache is the offline fallback.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || network;
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request)),
   );
 });

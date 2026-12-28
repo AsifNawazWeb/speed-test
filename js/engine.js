@@ -431,14 +431,18 @@ export async function measureUpload({ durationMs, streams, maxStreams, signal, o
 
 export function createLatencyMonitor({ intervalMs = CONFIG.bufferbloat.probeIntervalMs } = {}) {
   const rtts = [];
+  const phases = { download: [], upload: [] };
+  let phase = null;
   let timer = null;
   let running = false;
 
   const tick = async () => {
     if (!running) return;
+    const probePhase = phase;
     try {
       const { rtt } = await probeLatency();
       rtts.push(rtt);
+      if (probePhase && phases[probePhase]) phases[probePhase].push(rtt);
     } catch {
       /* probe failed while link is saturated */
     }
@@ -446,6 +450,10 @@ export function createLatencyMonitor({ intervalMs = CONFIG.bufferbloat.probeInte
 
   return {
     rtts,
+    phases,
+    setPhase(nextPhase) {
+      phase = nextPhase;
+    },
     start() {
       if (running) return;
       running = true;

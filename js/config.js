@@ -17,8 +17,6 @@ export const CONFIG = {
     streams: 4,
     maxStreams: 8,
     chunkBytes: 25 * 1024 * 1024,
-    quickMs: 10000,
-    fullMs: 30000,
     rampMs: 1000,
     windowMs: 5000,
     sampleMs: 200,
@@ -33,8 +31,6 @@ export const CONFIG = {
     streams: 3,
     maxStreams: 6,
     chunkBytes: 8 * 1024 * 1024,
-    quickMs: 10000,
-    fullMs: 30000,
     rampMs: 1000,
     windowMs: 5000,
     sampleMs: 200,
@@ -55,6 +51,11 @@ export const CONFIG = {
       { grade: 'F', maxMs: Infinity },
     ],
   },
+  leakCheck: {
+    stunUrls: ['stun:stun.l.google.com:19302'],
+    timeoutMs: 4000,
+    publicIpTimeoutMs: 3000,
+  },
   storage: {
     historyKey: 'speedtest.history.v1',
     settingsKey: 'speedtest.settings.v1',
@@ -66,6 +67,9 @@ export const CONFIG = {
 };
 
 export const DURATIONS = {
-  quick: CONFIG.download.quickMs,
-  full: CONFIG.download.fullMs,
+  '5s': 5000,
+  '10s': 10000,
+  '30s': 30000,
 };
+
+export const DEFAULT_DURATION = '10s';
